@@ -15,7 +15,7 @@ The preview starts when you invoke Tablelight on the game. The full tab is avail
 
 ## What stays on disk
 
-Session files may contain player names, chat, map and token positions, timestamps and images. Tablelight skips existing chat at startup and filters recognized private messages. Changes to Roll20's page can cause missed messages or misclassification. Inspect the files before sharing.
+Session files may contain player names, chat, map and token positions, timestamps and images. Tablelight checks message IDs against the session start, ignores undated entries and filters recognized private messages. Changes to Roll20's page can cause missed messages or misclassification. Inspect the files before sharing.
 
 Artwork detection uses medium, max and original requests. Source animations may contain their own audio. Visual matches store estimated positions, timestamps and frame references locally. A request can come from a library thumbnail or an earlier scene. The max image may reveal areas hidden on the board. The artwork index stores IDs and file metadata without source URLs. Only collect images you are authorized to keep.
 

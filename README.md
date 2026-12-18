@@ -34,11 +34,13 @@ Each session creates a `Tablelight-<UTC timestamp>` subfolder. Keep the files to
 | `session.json` | UTC start and end times, crop and reported gaps. A null end means the session did not finish saving normally or is still running. |
 | `timeline.jsonl` | Map events with elapsed milliseconds and relative frame paths. Events can reuse the last saved frame. |
 | `frames/<ms>.webp` | Map snapshots. The change detector can miss small or brief movements. |
-| `chat.jsonl` | New messages with local observation times and offsets from session start. |
+| `chat.jsonl` | Public messages with creation times from Roll20 message IDs and offsets from session start. |
 | `assets.json` | Artwork IDs, dimensions, hashes and local filenames. Matching image bytes with the same extension share a file. |
 | `effects.jsonl` | Estimated animation placements with a screenshot link, asset ID and filename, session time in milliseconds and bounding box. |
 
 Read each JSON Lines file one line at a time. Start with the unnumbered file, then read numbered parts such as `chat-000001.jsonl` in ascending order. To align an event with a separate recording, add its `ms` to the session start and subtract the audio start using the same clock.
+
+Chat capture checks message creation times even when Roll20 reloads history. It skips entries without a recognized timestamped ID, including local tips. Clock differences can affect messages near the session boundary. Messages that never reach the chat pane cannot be recovered.
 
 ## Review animations
 

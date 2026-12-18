@@ -37,6 +37,9 @@ test('chat survives pane replacement and stop retries, and reuses one saved map 
   const root=await mkdtemp(join(tmpdir(),'tablelight-test-'))
   t.after(()=>rm(root,{recursive:true,force:true}))
   const session=await createSession(directory(root))
+  const alphabet='-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz'
+  const prefix=Array.from({length:8},(_,i)=>alphabet[Math.floor(Date.parse(session.started)/64**(7-i))%64]).join('')
+  const id=n=>prefix+n.padStart(12,'-')
   const records=[]
   globalThis.location=new URL('https://app.roll20.net/editor/')
   globalThis.MutationObserver=class {
@@ -46,9 +49,9 @@ test('chat survives pane replacement and stop retries, and reuses one saved map 
   }
   const pane={isConnected:true,querySelectorAll:()=>[]}
   globalThis.document={querySelector:()=>pane}
-  const row=(id,text,hidden=false)=>({
+  const row=(n,text,hidden=false)=>({
     nodeType:1, matches:s=>s==='.message'||(hidden&&s.includes('.whisper')),
-    closest:()=>null,getAttribute:()=>id,querySelector:()=>null,
+    closest:()=>null,getAttribute:()=>id(n),querySelector:()=>null,
     cloneNode:()=>({textContent:text,querySelectorAll:()=>[]})
   })
   readChat('start',session.started)
@@ -57,16 +60,16 @@ test('chat survives pane replacement and stop retries, and reuses one saved map 
   pane.isConnected=false
   globalThis.document={querySelector:()=>({isConnected:true,querySelectorAll:()=>[row('1','duplicate'),row('3','Hit')]})}
   const batch=readChat('poll',session.started).messages
-  assert.deepEqual(batch.map(m=>m.id),['1','3'])
+  assert.deepEqual(batch.map(m=>m.id),[id('1'),id('3')])
   assert.equal(batch[0].ms,Date.parse(batch[0].at)-Date.parse(session.started))
   const final=readChat('stop',session.started).messages
   assert.deepEqual(readChat('stop',session.started).messages,final)
   await Promise.all([session.chat(initial),session.chat(final),session.frame({ms:0,reason:'Opening'},Promise.resolve(new Blob(['frame']))),session.frame({ms:1000,reason:'Closing'},null)])
-  assert.equal(readChat('stop',session.started,['1','3']).messages.length,0)
+  assert.equal(readChat('stop',session.started,[id('1'),id('3')]).messages.length,0)
   await session.close(new Date().toISOString())
   const folder=session.folder.path
   const chat=await rows(folder,'chat.jsonl')
-  assert.deepEqual(chat.map(row=>row.id),['1','3'])
+  assert.deepEqual(chat.map(row=>row.id),[id('1'),id('3')])
   assert.match(chat[0].text,/Roll\sseventeen/)
   assert.equal(chat[1].text,'Hit')
   const timeline=await rows(folder,'timeline.jsonl')

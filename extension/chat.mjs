@@ -31,19 +31,26 @@ export function readChat(action, started, ack = []) {
     }
     state = { started, content, seen: new WeakSet(), pending: previous?.pending || new Map(), observer: null };
     state.ids = previous?.ids || new Set();
-    if (!previous) for (const node of content.querySelectorAll('.message')) {
-      state.seen.add(node);
-      if (node.getAttribute('data-messageid')) state.ids.add(node.getAttribute('data-messageid'));
-    }
+    const startMs = Date.parse(started);
+    // Roll20 push IDs encode creation time in their first eight base-64 digits.
+    const alphabet = '-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz';
+    const captureTime = id => {
+      if (!id || !/^[-_a-zA-Z0-9]{20}$/.test(id)) return;
+      let time = 0;
+      for (const digit of id.slice(0, 8)) time = time * 64 + alphabet.indexOf(digit);
+      if (time >= startMs && time <= Date.now()) return time;
+    };
     const capture = node => {
       if (node.nodeType !== 1) return;
       const messages = node.matches('.message') ? [node] : [...node.querySelectorAll('.message')];
       for (const message of messages) {
         if (state.seen.has(message)) continue;
         state.seen.add(message);
-        const messageId = message.getAttribute('data-messageid');
-        if (messageId && state.ids.has(messageId)) continue;
-        if (messageId) state.ids.add(messageId);
+        const id = message.getAttribute('data-messageid');
+        if (state.ids.has(id)) continue;
+        const time = captureTime(id);
+        if (time === undefined) continue;
+        state.ids.add(id);
         if (message.matches('.whisper, .gmroll, .private, [hidden], [aria-hidden="true"]') || message.querySelector('.whisper, .gmroll, .private') || message.closest('.whisper, .gmroll, .private, [hidden], [aria-hidden="true"]')) continue;
         if (typeof getComputedStyle === 'function') {
           const style = getComputedStyle(message);
@@ -56,15 +63,12 @@ export function readChat(action, started, ack = []) {
         for (const part of clone.querySelectorAll('.by, .tstamp, .timestamp, script, style, [hidden], [aria-hidden=true], .hidden, .sr-only')) part.remove();
         const text = clone.textContent?.trim() || '';
         if (!text) continue;
-        const now = Date.now();
-        const id = messageId || globalThis.crypto.randomUUID();
-        state.pending.set(id, { id, at: new Date(now).toISOString(), ms: now - Date.parse(started), speaker, text, displayTime });
+        state.pending.set(id, { id, at: new Date(time).toISOString(), ms: time - startMs, speaker, text, displayTime });
       }
     };
-    if (previous) for (const node of content.querySelectorAll('.message[data-messageid]')) capture(node);
+    for (const node of content.querySelectorAll('.message[data-messageid]')) capture(node);
     state.consume = records => {
       for (const record of records) {
-        if (record.target === content && record.nextSibling && state.seen.has(record.nextSibling)) continue;
         for (const node of record.addedNodes) capture(node);
       }
     };
