@@ -27,7 +27,7 @@ test('whole-canvas sessions recover after sidebar changes and keep sampling afte
   })
   vm.runInContext(await readFile(new URL('../extension/capture.js',import.meta.url),'utf8'),page)
   await new Promise(resolve=>setImmediate(resolve))
-  assert.equal(page.startSessionMap(new Date(0).toISOString(),entry=>events.push(entry),()=>{},s=>alerts.push(s),{draw:f=>draws.push(f.width)}),true)
+  assert.equal(page.startSessionMap(new Date(0).toISOString(),entry=>events.push(entry),()=>{},s=>alerts.push(s),(_pixels,_w,_h,crop)=>draws.push(crop[2])),true)
   await new Promise(resolve=>setImmediate(resolve))
   assert.deepEqual(draws,[800])
   area=null;now+=1000

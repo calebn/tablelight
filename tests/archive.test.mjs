@@ -24,3 +24,25 @@ test('saves, verifies repeats, and rejects invalid URLs', async () => {
   await assert.rejects(saveAsset(dir, asset));
   await assert.rejects(saveAsset(dir, { ...asset, url: asset.url + '?x=1' }), TypeError);
 });
+
+test('saves the requested animated variant if max fails and deduplicates original bytes',async()=>{
+  const dir=directory()
+  const payload=new Uint8Array(50)
+  payload.set([86,80,56,88],12)
+  payload[20]=2
+  const calls=[]
+  globalThis.fetch=async url=>{
+    calls.push(url)
+    return url.endsWith('max.webp') ? new Response(null,{status:404}) : new Response(payload)
+  }
+  const item={...asset,variant:'med',url:asset.url.replace('.png','.webp')}
+  await saveAsset(dir,item)
+  assert.equal((await saveAsset(dir,item)).status,'duplicate')
+  const data=JSON.parse(dir.files.get('assets.json'))
+  assert.equal(data.assets.length,1)
+  const [entry]=data.assets
+  assert.equal(entry.animated,true)
+  assert.equal(entry.savedVariant,'med')
+  assert.equal(calls[1],item.url.replace('max.','med.'))
+  assert.deepEqual(new Uint8Array(dir.files.get(entry.filename)),payload)
+})

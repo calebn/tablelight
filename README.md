@@ -2,7 +2,7 @@
 
 <img src="extension/icons/128.png" width="72" alt="Tablelight">
 
-Tablelight is a Chrome extension that saves a Roll20 session to a folder on your computer. It records changes to the visible map, timestamps new public chat and collects artwork requested by the game. You can also save silent video. Record voice chat separately.
+Tablelight is a Chrome extension that saves a Roll20 session to a folder on your computer. It records changes to the visible map, timestamps new public chat and collects artwork requested by the game. It saves screenshots at native resolution by default and keeps animated assets as separate files. Record voice chat separately.
 
 **Before recording**, get permission from the table and use only artwork you have permission to save. Artwork can include offscreen content. Review the [privacy guide](PRIVACY.md) before sharing anything.
 
@@ -18,12 +18,12 @@ To update, end any active session, replace the files in the same location and cl
 ## Record a game
 
 1. Open the game in player view at `https://app.roll20.net/editor/`. Click Tablelight in the toolbar. Check the map preview for private overlays.
-2. Leave **Low memory** on for a long game. It fits the tab within 1600 × 1000 pixels. Leave silent video off to reduce disk use.
+2. Leave **Low memory** off for native resolution. Turn it on to fit the tab within 1600 × 1000 pixels and reduce CPU use. Tablelight remembers your choice.
 3. **Reload game first** is on by default to catch initial artwork requests. Turn it off if reloading would interrupt play or reset a custom selection. For optional token tracking, click token centers in the preview after setting the capture size.
 4. Click **Start session** and grant access to a dedicated private folder. Wait for the map to settle and check the saved frame count. Keep both tabs open and the computer awake.
 5. Click **End session** and wait for saving to finish before closing either tab. Check the status for gaps.
 
-Use **Start session** for multi-hour games. **Short video** is a separate manual export limited to five minutes or 80 frames. Browser throttling, layout changes, disk space and sleep can interrupt capture. Token positions are visual estimates.
+Use **Start session** for multi-hour games. Browser throttling, layout changes, disk space and sleep can interrupt capture. Token positions are visual estimates.
 
 ## Read a session
 
@@ -36,9 +36,17 @@ Each session creates a `Tablelight-<UTC timestamp>` subfolder. Keep the files to
 | `frames/<ms>.webp` | Map snapshots. The change detector can miss small or brief movements. |
 | `chat.jsonl` | New messages with local observation times and offsets from session start. |
 | `assets.json` | Artwork IDs, dimensions, hashes and local filenames. Matching image bytes with the same extension share a file. |
-| `map-<ms>.webm` | Optional silent video in approximately five-minute parts. The filename gives the start offset. |
+| `effects.jsonl` | Estimated animation placements with a screenshot link, asset ID and filename, session time in milliseconds and bounding box. |
 
 Read each JSON Lines file one line at a time. Start with the unnumbered file, then read numbered parts such as `chat-000001.jsonl` in ascending order. To align an event with a separate recording, add its `ms` to the session start and subtract the audio start using the same clock.
+
+## Review animations
+
+Tablelight checks matching Roll20 image and marketplace requests on `files.d20.io`. It saves GIF, animated WebP, animated PNG, WebM and MP4 assets without re-encoding them. It prefers the max variant for medium requests and can fall back to the requested file. A source clip may include its original audio. Tablelight never records tab audio or encodes a video of the game.
+
+An asset's `seenAt` describes a network request. To check whether the file appeared on screen, use `effects.jsonl`. Each observation links a candidate visual match to a map screenshot. `boxXYWH` gives left, top, width and height in screenshot pixels. `cropXYWH` places that screenshot within the captured tab. Sort by `ms` because downloads can finish after a screenshot is saved.
+
+Check the linked screenshot before relying on a match. The detector compares small samples of the animation to changed frames and retains six recent samples for late downloads. Repeated matches may belong to one use. Small, transparent, rotated, obscured or very brief effects may be missed. Similar artwork can produce false matches. Live particle effects can appear in screenshots without a downloadable source.
 
 ## Develop
 

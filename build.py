@@ -8,7 +8,7 @@ manifest = json.loads((source / 'manifest.json').read_text())
 files = [
     'manifest.json', 'worker.js', 'bounds.js', 'capture.html', 'capture.css',
     'capture.js', 'archive.mjs', 'candidates.mjs', 'chat.mjs', 'collector.mjs',
-    'requests.js', 'session.mjs', 'video.mjs',
+    'requests.js', 'session.mjs', 'effects.mjs', 'match.mjs',
     'icons/16.png', 'icons/32.png', 'icons/48.png', 'icons/128.png',
 ]
 actual = {p.relative_to(source).as_posix() for p in source.rglob('*')

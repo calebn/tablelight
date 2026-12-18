@@ -1,4 +1,4 @@
-import {sessionVideo} from './video.mjs'
+import {observeEffects} from './effects.mjs'
 import {createSession} from './session.mjs'
 import {readChat} from './chat.mjs'
 import {candidate, selection} from './candidates.mjs'
@@ -10,7 +10,7 @@ function readArtwork(watch,previousCount) {
   const entries = globalThis.tablelightArtCache ??= new Map()
   function remember(resources) {
     for (const entry of resources) {
-      if (!/^https:\/\/files\.d20\.io\/(images|marketplace)\/\d+\/[\w-]+\/(med|max)\.(jpe?g|webp|png|gif)(?:[?#]|$)/.test(entry.name)) continue
+      if (!/^https:\/\/files\.d20\.io\/(images|marketplace)\/\d+\/[\w-]+\/(med|max|original)\.(jpe?g|webp|png|gif|webm|mp4|apng)(?:[?#]|$)/.test(entry.name)) continue
       const name = entry.name.split(/[?#]/)[0]
       if (!entries.has(name)) entries.set(name, new Date(performance.timeOrigin + entry.startTime).toISOString())
     }
@@ -44,26 +44,28 @@ async function scan(current) {
   const assets = new Map()
   for (const [name,time] of result) {
     const asset = candidate(name,time)
-    if (asset && !assets.has(asset.id)) assets.set(asset.id,asset)
+    if (!asset) continue
+    const key = asset.id + '.' + asset.ext
+    if (!assets.has(key) || asset.variant==='max') assets.set(key,asset)
   }
   ui('found').textContent = [...assets.values()].map(a => a.id+' · '+a.variant).join('\n') || 'No retained artwork requests.'
   if (!current) return
-  for (const asset of assets.values()) {
-    if ((current.ids && !current.ids.has(asset.id)) || current.results.has(asset.id)) continue
-    current.results.set(asset.id,'queued')
+  for (const [key,asset] of assets) {
+    if ((current.ids && !current.ids.has(asset.id)) || current.results.has(key)) continue
+    current.results.set(key,'queued')
     queue = queue.then(async () => {
       if (current !== session) return
       try {
-        const {status,width,height} = await saveAsset(current.folder,asset)
-        current.results.set(asset.id,status+' '+width+'×'+height)
+        const {status,width,height} = await saveAsset(current.folder,asset,current.effects?.register)
+        current.results.set(key,status+' '+width+'×'+height)
       } catch (error) {
-        current.results.set(asset.id,'failed ('+error.name+')')
+        current.results.set(key,'failed ('+error.name+')')
       }
       if (current.auto) {
         const statuses = [...current.results.values()]
         report(statuses.filter(s=>s.startsWith('saved')).length+' saved · '+statuses.filter(s=>s==='queued').length+' pending · '+statuses.filter(s=>s.startsWith('failed')).length+' failed')
-        if (current.results.get(asset.id).startsWith('failed')) gap(current,'Could not save '+asset.id)
-      } else if (session === current) report([...current.ids].map(id => id+' '+(current.results.get(id)||'waiting')).join(' · '))
+        if (current.results.get(key).startsWith('failed')) gap(current,'Could not save '+asset.id)
+      } else if (session === current) report([...current.ids].map(id => id+' '+([...current.results].find(([k])=>k.startsWith(id+'.'))?.[1]||'waiting')).join(' · '))
     })
   }
 }
@@ -196,8 +198,8 @@ ui('sessionStart').onclick = async () => {
     const parent = await window.showDirectoryPicker({id:'tablelight',mode:'readwrite',startIn:'downloads'})
     const auto = await createSession(parent)
     const current = session = {auto,folder:auto.folder,results:new Map(),ack:[],mapStatus:'Map connected'}
-    ui('sessionVideo').disabled = ui('reloadFirst').disabled = true
-    if (ui('sessionVideo').checked) current.movie=sessionVideo(auto.folder,auto.started,reason=>gap(current,reason))
+    ui('reloadFirst').disabled = true
+    current.effects=observeEffects(auto, message=>{ui('effects').textContent=message}, reason=>gap(current,reason))
     const tab=await chrome.tabs.getCurrent().catch(()=>null)
     if (tab?.autoDiscardable) {
       try {
@@ -218,7 +220,6 @@ ui('sessionStart').onclick = async () => {
       if (current.ending) return
     }
     auto.metadata.cropXYWH = crop
-    auto.metadata.videoRequested = !!current.movie
     ui('help').textContent='Session files save as you play. Keep both tabs open and the computer awake.'
     refresh(current,'start')
     current.timer = setInterval(()=>refresh(current),2000)
@@ -238,7 +239,7 @@ ui('sessionStart').onclick = async () => {
           current.auto.gap('Map resumed').catch(()=>gap(current,'Session storage failed'))
           progress(current)
         }
-      },current.movie)) gap(current,'Map unavailable')
+      },current.effects.observe)) gap(current,'Map unavailable')
     progress(current)
   } catch (error) {
     ui('progress').textContent=error.message
@@ -255,7 +256,6 @@ async function endSession() {
   clearInterval(current.timer)
   disconnect('Session ended.')
   ui('state').textContent='Saving'
-  const movieDone=current.movie?.close()
   await current.busy
   current.stopFailed = false
   await poll(current,'stop')
@@ -264,7 +264,8 @@ async function endSession() {
     await poll(current,'stop')
   }
   await scan(current).catch(()=>gap(current,'Final artwork scan unavailable'))
-  await Promise.all([queue,movieDone])
+  await queue
+  await current.effects.finish()
   if (current.protectedTab) await chrome.tabs.update(current.protectedTab,{autoDiscardable:true}).catch(()=>{})
   session = undefined
   check()

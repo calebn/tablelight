@@ -30,10 +30,12 @@ export async function createSession(parent) {
   const persist = () => writeFile(folder,'session.json',JSON.stringify(metadata,null,2))
   await persist()
   await writeFile(folder,'chat.jsonl','')
+  await writeFile(folder,'effects.jsonl','')
   await writeFile(folder,'timeline.jsonl','')
   await writeFile(folder,'assets.json',JSON.stringify({version:1,assets:[]}))
   const counts = {frames:0,messages:0,bytes:0}
   const timeline=log(folder,'timeline'),chat=log(folder,'chat')
+  const effects=log(folder,'effects')
   const seen = new Set()
   let lastFrame
   let writes = Promise.resolve()
@@ -66,6 +68,9 @@ export async function createSession(parent) {
         for (const row of fresh) seen.add(row.id)
         counts.messages = seen.size
       })
+    },
+    effects(rows) {
+      return enqueue(()=>effects(rows))
     },
     gap(reason) {
       const last=metadata.gaps.at(-1)

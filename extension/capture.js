@@ -4,7 +4,7 @@ function canvas(w,h){const c=document.createElement('canvas');c.width=w;c.height
 const film=canvas(960,540), sample=canvas(480,270)
 const miniature=sample.getContext('2d',{willReadFrequently:false}), video=document.createElement('video')
 video.muted=true
-let source=video, stream, crop, drag, tracks=[], previous, startTime, recorder, chunks=[], events=[], mode='setup',timer, lastCheck, started, previewTimer, pending=[], sessionFrame, sessionEnd
+let source=video, stream, crop, drag, tracks=[], previous, mode='setup',timer, lastCheck, started, previewTimer, sessionFrame, sessionEnd
 const pad=n=>String(n).padStart(2,'0'), clock=ms=>pad(Math.floor(ms/60000))+':'+pad(Math.floor(ms/1000)%60)
 function preview(){
  ctx.drawImage(source,0,0,view.width,view.height)
@@ -18,10 +18,10 @@ function preview(){
 function release(){previous=null;clearInterval(layoutTimer);clearInterval(previewTimer);stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null}
 const targetTabId = Number(location.hash.slice(1))
 const compact=$('compact')
-compact.checked=globalThis.localStorage?.getItem('captureSize')!=='native'
+compact.checked=globalThis.localStorage?.getItem('captureSizeV2')==='compact'
 compact.onchange=()=>{
  if(mode!=='setup'||sessionReload)return
- localStorage.setItem('captureSize',compact.checked?'compact':'native')
+ localStorage.setItem('captureSizeV2',compact.checked?'compact':'native')
  release()
  location.reload()
 }
@@ -33,7 +33,7 @@ function disconnect(message){
  ctx.clearRect(0,0,view.width,view.height)
  $('state').textContent='Stopped'
  $('status').textContent=message
- for(const id of ['start','stop','clear','reset','size','compact'])$(id).disabled=true
+ for(const id of ['stop','clear','reset','size','compact'])$(id).disabled=true
 }
 let longMap
 let board,checking=false,layoutTimer,sessionReload=false
@@ -44,7 +44,6 @@ async function readBoard(){
 function useBoard(){
  crop=board
  tracks=[]
- $('start').disabled=!crop
  $('reset').disabled=!board
  $('help').textContent=board?'Whole canvas selected. Click Start session, or drag to narrow the area. Click token centers to track them.':'Canvas unavailable. Drag around the visible play area to select it manually.'
  showBounds()
@@ -106,7 +105,7 @@ view.onpointercancel=()=>{origin=drag=null}
 view.onpointerup=e=>{
  if(!origin)return
  const [x,y]=point(e);origin=null
- if(drag&&drag[2]>=100&&drag[3]>=80){crop=drag;tracks=[];$('start').disabled=false;showBounds();$('help').textContent='Custom area selected. Use whole canvas to restore the automatic selection.'}
+ if(drag&&drag[2]>=100&&drag[3]>=80){crop=drag;tracks=[];showBounds();$('help').textContent='Custom area selected. Use whole canvas to restore the automatic selection.'}
  else if(crop){
  const r=Math.round(crop[2]*Number($('size').value)/200),u=x-crop[0],v=y-crop[1]
  if(u>=r&&v>=r&&u+r<crop[2]&&v+r<crop[3])tracks.push({id:'T'+(tracks.length+1),position:[u,v],radius:r})
@@ -121,12 +120,8 @@ function sizeSessionFrames(){
  sample.width=Math.min(tracks.length?480:320,film.width)
  sample.height=Math.round(film.height*sample.width/film.width)
 }
-function measure(direct=false){
- if(direct)miniature.drawImage(source,...crop,0,0,sample.width,sample.height)
- else{
-  film.getContext('2d').drawImage(source,...crop,0,0,film.width,film.height)
-  miniature.drawImage(film,0,0,sample.width,sample.height)
- }
+function measure(){
+ miniature.drawImage(source,...crop,0,0,sample.width,sample.height)
  return miniature.getImageData(0,0,sample.width,sample.height).data
 }
 function locate(t,pixels,init){
@@ -158,10 +153,8 @@ function locate(t,pixels,init){
  const n=t.patch.length*3
  t.position=best/n<26&&(second-best)/n>5?[Math.round(bx/k),Math.round(by/k)]:null
 }
-function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='tablelight-'+started.replace(/[:.]/g,'-')+'-'+name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
 function record(ms,reason){
  const entry={ms,reason,positions:Object.fromEntries(tracks.map(t=>[t.id,t.position]))}
- if(sessionFrame){
   const state=longMap
   entry.cropXYWH=crop
   state.pending++
@@ -170,51 +163,32 @@ function record(ms,reason){
    resolve(blob)
   },'image/webp'))
   Promise.resolve(sessionFrame(entry,image)).finally(()=>state.pending--)
-  return
- }
- events.push(entry)
- const button=document.createElement('button'),img=new Image()
- button.append(img,document.createTextNode(clock(ms)+' · '+reason));$('list').prepend(button)
- const thumb=canvas(180,Math.max(1,Math.round(180*film.height/film.width)));thumb.getContext('2d').drawImage(film,0,0,thumb.width,thumb.height);img.src=thumb.toDataURL('image/jpeg')
- button.disabled=true;pending.push(new Promise(resolve=>film.toBlob(blob=>{if(blob){button.disabled=false;button.onclick=()=>download(blob,ms+'.png')}resolve()})))
 }
-function tick(manual=false,verifiedPixels,defer=false){
- const ms=sessionFrame?Date.now()-Date.parse(started):Math.round(performance.now()-startTime)
-
- if(source===video&&(video.videoWidth!==view.width||video.videoHeight!==view.height)){finish('Tab size changed. Check the crop before restarting.');return}
- const pixels=verifiedPixels||measure()
+function detect(pixels){
+ const ms=Date.now()-Date.parse(started)
  const time=clock(ms)
  if($('time').textContent!==time)$('time').textContent=time
  let changes=0
  if(previous)for(let i=0;i<pixels.length;i+=4)if(Math.abs(pixels[i]-previous[i])+Math.abs(pixels[i+1]-previous[i+1])+Math.abs(pixels[i+2]-previous[i+2])>82)changes++
  const ratio=changes/(pixels.length/4)
- if(!previous||ratio>.00015||manual||(!sessionFrame&&ms-lastCheck>1500)){
+ if(!previous||ratio>.00015){
  const old=tracks.map(t=>t.position)
  tracks.forEach(t=>locate(t,pixels,!previous))
  const moved=tracks.some((t,i)=>t.position&&old[i]?Math.hypot(t.position[0]-old[i][0],t.position[1]-old[i][1])>Math.max(5,t.radius*.35):!!t.position!==!!old[i])
- const reason=!previous?'Opening':manual?'Bookmark':ratio>.105?'Possible reveal':moved?'Token change':ratio>.001?'Map change':!sessionFrame&&ms-lastCheck>15000?'Checkpoint':null
+ const reason=!previous?'Opening':ratio>.105?'Possible reveal':moved?'Token change':ratio>.001?'Map change':null
  if(reason){
-  if(sessionFrame && previous && (ms-lastCheck<500 || longMap.bytes>snapshotBurstBytes))return
-  if(sessionFrame && longMap.pending>=2){longMap.dropped=true;return}
-  const save=()=>{record(ms,reason);lastCheck=ms;previous=pixels}
-  if(defer)return save
-  save()
+  if(previous && (ms-lastCheck<500 || longMap.bytes>snapshotBurstBytes))return
+  if(longMap.pending>=2){longMap.dropped=true;return}
+  return ()=>{record(ms,reason);lastCheck=ms;previous=pixels}
  }
  }
- if(!sessionFrame||!document.hidden)preview()
- if(!sessionFrame&&(ms>=300000||events.length>=80))finish(events.length>=80?'80-frame limit reached.':'Capture complete.')
 }
 function finish(message='Capture stopped.'){
  if(mode!=='running')return
- if(sessionFrame){
-  if(previous&&!longMap.paused)sessionFrame({ms:Date.now()-Date.parse(started),reason:'Closing',positions:Object.fromEntries(tracks.map(t=>[t.id,t.position])),cropXYWH:crop},null)
-  longMap=null
-  mode='done';clearInterval(timer);$('stop').disabled=$('mark').disabled=true;release()
-  const end=sessionEnd;sessionFrame=sessionEnd=null;end(message);return
- }
- mode='done';clearInterval(timer);$('stop').disabled=$('mark').disabled=true;recorder.stop();release()
- $('help').textContent='Sharing ended. The timeline contains only the selected area.'
- $('status').textContent=message+' Save your files before closing.';$('state').textContent='Stopped'
+ if(previous&&!longMap.paused)sessionFrame({ms:Date.now()-Date.parse(started),reason:'Closing',positions:Object.fromEntries(tracks.map(t=>[t.id,t.position])),cropXYWH:crop},null)
+ longMap=null
+ mode='done';clearInterval(timer);$('stop').disabled=true;release()
+ const end=sessionEnd;sessionFrame=sessionEnd=null;end(message)
 }
 function pauseMap(reason){
  if(!longMap)return
@@ -257,55 +231,36 @@ async function sampleMap(){
    state.layout=key;state.paused=false;previous=null
    state.onStatus(null)
   }
-  const pixels=measure(!state.movie)
-  const save=state.movie ? null : tick(false,pixels,true)
-  if(state.movie||save){
-   if(save)film.getContext('2d').drawImage(source,...crop,0,0,film.width,film.height)
+  const pixels=measure()
+  const save=detect(pixels)
+  if(save){
+   film.getContext('2d').drawImage(source,...crop,0,0,film.width,film.height)
    const after=await readBoard()
    if(state!==longMap||state.paused)return
    if((!after&&state.whole)||key!==JSON.stringify([video.videoWidth,video.videoHeight,...(after||[])]))return pauseMap('Layout changed')
-   if(save)save()
-   else{
-    state.movie.draw(film)
-    tick(false,pixels)
-   }
+   save()
+   state.observe?.(pixels,sample.width,sample.height,crop,lastCheck)
   }
   if(state.dropped&&state.pending<2){state.dropped=false;state.onStatus('Storage fell behind',true)}
  }catch{if(state===longMap)pauseMap('Map check interrupted')}
  finally{state.busy=false}
 }
-function startSessionMap(sessionStarted,onFrame,onEnd,onStatus,movie){
+function startSessionMap(sessionStarted,onFrame,onEnd,onStatus,observe){
  if(!crop||mode!=='setup'||!stream)return false
  if(video.videoWidth!==view.width||video.videoHeight!==view.height){disconnect('Tab resized. Reopen Tablelight to select a new crop.');return false}
  const timestamp=Date.parse(sessionStarted)
  if(!Number.isFinite(timestamp))return false
  sizeSessionFrames()
- clearInterval(previewTimer);previous=null;lastCheck=0;mode='running';started=sessionStarted;startTime=performance.now()
+ clearInterval(previewTimer);previous=null;lastCheck=0;mode='running';started=sessionStarted
  sessionFrame=onFrame;sessionEnd=onEnd
- longMap={whole:crop===board,layout:JSON.stringify([view.width,view.height,...(board||[])]),pending:0,bytes:0,onStatus,movie}
+ longMap={whole:crop===board,layout:JSON.stringify([view.width,view.height,...(board||[])]),pending:0,bytes:0,onStatus,observe}
  clearInterval(layoutTimer)
- for(const id of ['reset','clear','start','size','compact'])$(id).disabled=true
- $('state').textContent='Capturing';$('mark').disabled=true;$('stop').disabled=false
+ for(const id of ['reset','clear','size','compact'])$(id).disabled=true
+ $('state').textContent='Capturing';$('stop').disabled=false
  sampleMap();timer=setInterval(sampleMap,200)
  return true
 }
-$('start').onclick=()=>{
- if(!crop||mode!=='setup')return
- if(video.videoWidth!==view.width||video.videoHeight!==view.height)return disconnect('Tab resized. Reopen Tablelight to select a new crop.')
- film.width=crop[2];film.height=crop[3];sample.width=Math.min(480,film.width);sample.height=Math.round(film.height*sample.width/film.width)
- const feed=film.captureStream(8);recorder=new MediaRecorder(feed,{mimeType:'video/webm'})
- recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
- recorder.onstop=()=>{feed.getTracks().forEach(t=>t.stop());$('movie').disabled=!chunks.length;$('data').disabled=false}
- clearInterval(previewTimer);previous=null;lastCheck=0;$('stop').textContent='Stop capture';mode='running';started=new Date().toISOString();startTime=performance.now()
- for(const id of ['reset','clear','start','size','compact'])$(id).disabled=true
- $('help').textContent='Recording the selected area. Rings are preview guides only. Token positions are estimates relative to this crop.'
- $('state').textContent='Recording';$('mark').disabled=$('stop').disabled=false
- recorder.start(1000);tick();timer=setInterval(()=>tick(),200)
-}
 $('stop').onclick=()=>disconnect('Sharing stopped.')
-$('mark').onclick=()=>tick(true)
-$('movie').onclick=()=>download(new Blob(chunks,{type:'video/webm'}),'map.webm')
-$('data').onclick=()=>download(new Blob([JSON.stringify({started,source:'player tab',cropXYWH:crop,units:'estimated crop pixels from upper left, null when uncertain',events},null,2)],{type:'application/json'}),'timeline.json')
 connect().catch(error=>disconnect(error.message))
 
 function inspectLibrary(){
