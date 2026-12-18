@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tablelight · Roll20 Map Capture</title>
+<link rel="stylesheet" href="capture.css"></head><body>
+<header><div><small>Roll20 / Player view</small><h1>Tablelight</h1></div><span id="state">Connecting</span></header>
+<p>With table consent, save changed map frames, new public chat and detected max-size art locally. Art may include offscreen images. Hide private overlays. No audio.</p>
+<div class="bar"><label><input id="compact" type="checkbox" checked disabled> Low memory · fit tab within 1600 × 1000</label><label><input id="reloadFirst" type="checkbox" checked> Reload game first to catch initial artwork</label><label><input id="sessionVideo" type="checkbox"> Save silent video in 5-minute parts</label><button id="sessionStart">Start session…</button><button id="sessionEnd" disabled>End session</button>
+<button id="start" disabled>Short video</button><button id="mark" disabled>Mark moment</button><button id="stop">Stop sharing</button><span id="time">00:00</span></div>
+<p id="progress" role="status">Changing low memory restarts the preview and resets token selection. Original artwork stays at max size. Choose a private folder, keep both tabs open and prevent computer sleep. Short videos have a separate 5-minute or 80-frame limit.</p><main><section><canvas id="view" width="960" height="540" aria-label="Tabletop preview"></canvas>
+<p id="help"></p><div class="bar"><button id="reset">Use whole canvas</button><button id="clear">Clear tokens</button><label>Token size <input type="range" min="1" max="14" step=".5" value="6" id="size"><span id="pct">6%</span></label></div>
+<pre id="tokens"></pre><div id="status" role="status"></div></section>
+<aside><h2>Session artwork</h2><p id="automatic">Session mode collects medium and max requests automatically.</p><details id="manual"><summary>Watch specific artwork only</summary>
+<p>Watch Roll20 requests and save matching images at max size. Use only art you have permission to save. Requests can include offscreen art.</p>
+<label>Asset IDs or Roll20 image links<input id="wanted" placeholder="images-123, marketplace-456"></label>
+<div class="bar"><button id="collect">Choose folder and watch</button><button id="rescan" disabled>Reload game and scan</button><button id="endwatch" disabled>Stop watching</button></div>
+</details><p id="assetreport" role="status"></p>
+<details><summary>Detected artwork</summary><p>Medium and max requests are candidates. A request alone cannot confirm a map or character.</p><button id="discover">List candidates</button><pre id="found"></pre></details><hr><h2>Session timeline</h2><div class="bar"><button id="movie" disabled>Save video</button><button id="data" disabled>Save JSON</button></div><p>Click a frame to save a PNG. Large changes include map moves and artwork.</p><div id="list"></div><details><summary>Library diagnostics</summary><p>Open My Library in Roll20 first. Checks visible image requests locally. No links or files are saved.</p><button id="inspect">Check visible images</button><p id="report" role="status"></p></details><details><summary>Map diagnostics</summary><p>Checks retained request metadata only. Images may include tokens, UI or earlier maps. Results are clues, not proof of the map source.</p><button id="mapcheck">Check map requests</button><button id="observe">Reload game and count for 60s</button><p id="mapreport" role="status"></p></details></aside></main>
+<footer>Whole-canvas mode adjusts to layout changes. A custom crop waits for its original layout. Popups inside the crop will appear in the video. End the session before closing. Save short videos manually. For another capture, click Tablelight on the game tab again.</footer>
+<script src="bounds.js"></script><script src="requests.js"></script><script src="capture.js"></script><script type="module" src="collector.mjs"></script></body></html>
