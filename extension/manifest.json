@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tablelight – Roll20 Map Capture",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "minimum_chrome_version": "116",
   "description": "Save changed Roll20 map frames, public chat and artwork together in a private session folder.",
   "permissions": [

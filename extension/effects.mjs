@@ -1,6 +1,19 @@
 const side = 9
 
 function thumbnail(source) {
+  if (source.videoWidth) {
+    const size = side * 8
+    const canvas = new OffscreenCanvas(size,size)
+    const context = canvas.getContext('2d')
+    context.drawImage(source,0,0,size,size)
+    const pixels = context.getImageData(0,0,size,size).data
+    const sums = new Uint16Array(side*side*4)
+    for (let y=0;y<size;y++) for (let x=0;x<size;x++) {
+      const cell = ((y>>3)*side+(x>>3))*4
+      for (let channel=0;channel<4;channel++) sums[cell+channel]+=pixels[(y*size+x)*4+channel]
+    }
+    return Uint8ClampedArray.from(sums,value=>value/64)
+  }
   const tile = new OffscreenCanvas(side,side)
   const ctx = tile.getContext('2d')
   ctx.imageSmoothingQuality = 'high'

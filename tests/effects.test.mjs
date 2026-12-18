@@ -113,3 +113,27 @@ test('worker drains observations before session close and starts only for animat
   assert.deepEqual(gaps,[])
   assert.deepEqual(events.map(r=>r.ms),[10,900])
 })
+
+test('video signatures average each block instead of sampling one pixel',async t=>{
+  const original={document:globalThis.document,OffscreenCanvas:globalThis.OffscreenCanvas}
+  t.after(()=>Object.assign(globalThis,original))
+  globalThis.document={createElement:()=>({
+    videoWidth:108,videoHeight:108,removeAttribute(){},load(){},
+    set src(value){queueMicrotask(()=>this.onloadeddata())}
+  })}
+  globalThis.OffscreenCanvas=class {
+    constructor(width,height){this.width=width;this.height=height}
+    getContext(){return this}
+    drawImage(){}
+    getImageData(){
+      const data=new Uint8ClampedArray(this.width*this.height*4)
+      for(let y=0;y<this.height;y++) for(let x=0;x<this.width;x++){
+        data.set([x%2?200:0,Math.floor(x/8),Math.floor(y/8),255],4*(y*this.width+x))
+      }
+      return {data}
+    }
+  }
+  const {templates}=await describeMedia(new Blob(['clip']),'webm',true)
+  assert.deepEqual([...templates[0].slice(0,4)],[100,0,0,255])
+  assert.deepEqual([...templates[0].slice(-4)],[100,8,8,255])
+})
