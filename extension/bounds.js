@@ -1,4 +1,5 @@
-function measureBoard(){
+function measureBoard(expectedUrl){
+ if(expectedUrl&&location.href!==expectedUrl)throw Error('Game tab navigated.')
  if(location.origin!=='https://app.roll20.net'||!/^\/editor(\/|$)/.test(location.pathname))return null
  const width=innerWidth,height=innerHeight
  const visible=element=>{
@@ -32,10 +33,11 @@ function measureBoard(){
 }
 
 // Chrome centers the source inside the video frame when aspect ratios differ.
-function videoBounds(box,w,h){
+function videoBounds(box,w,h,letterbox=true){
  if(!box)return null
  const scale=Math.min(w/box.width,h/box.height)
- const x=(w-box.width*scale)/2,y=(h-box.height*scale)/2
- const left=Math.ceil(x+box.left*scale),top=Math.ceil(y+box.top*scale)
- return [left,top,Math.floor(x+box.right*scale)-left,Math.floor(y+box.bottom*scale)-top]
+ const sx=letterbox?scale:w/box.width,sy=letterbox?scale:h/box.height
+ const x=letterbox?(w-box.width*sx)/2:0,y=letterbox?(h-box.height*sy)/2:0
+ const left=Math.ceil(x+box.left*sx),top=Math.ceil(y+box.top*sy)
+ return [left,top,Math.floor(x+box.right*sx)-left,Math.floor(y+box.bottom*sy)-top]
 }

@@ -2,7 +2,7 @@
 
 <img src="extension/icons/128.png" width="72" alt="Tablelight">
 
-Tablelight is a Chrome extension that saves a Roll20 session to a folder on your computer. It records changes to the visible map, timestamps new public chat and collects artwork requested by the game. It saves screenshots at native resolution by default and keeps animated assets as separate files. Record voice chat separately.
+Tablelight is a desktop Chrome and Firefox extension that saves a Roll20 session to a folder on your computer. It records changes to the visible map, timestamps new public chat and collects artwork requested by the game. It saves screenshots at native resolution by default and keeps animated assets as separate files. Record voice chat separately.
 
 **Before recording**, get permission from the table and use only artwork you have permission to save. Artwork can include offscreen content. Review the [privacy guide](PRIVACY.md) before sharing anything.
 
@@ -15,12 +15,23 @@ Tablelight is a Chrome extension that saves a Roll20 session to a folder on your
 
 To update, end any active session, replace the files in the same location and click **Reload** on Tablelight's extension card.
 
+## Install in desktop Firefox
+
+1. Use Firefox 142 or newer. Run `python3 build.py` in the repository root.
+2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on** and select `dist/tablelight-firefox-1.7.0.zip`. The source folder contains the Chrome manifest.
+3. Open the Roll20 editor and click Tablelight in the extensions menu. Firefox requires **Access your data for all websites** for [screenshots of a specific tab](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/tabs/captureTab). Tablelight asks when invoked on the game. Accept only if you trust the extension with that access. See [Firefox permissions](PRIVACY.md#firefox-access).
+4. Check that your default download directory is private and has enough free space. Firefox saves automatically to `Tablelight/<unique ID>/Tablelight-<UTC timestamp>/` there. Keep the timestamped folder together for the session workflow.
+
+This [temporary installation](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/) lasts until Firefox restarts. Repeat step 2 after restarting. The ZIP is unsigned.
+
+Firefox checks the map once per second and saves changed frames. Short movements between checks can be missed. Low memory reduces the working image after Firefox takes the full snapshot. Keep both tabs open. Firefox may throttle background tabs. Each file write appears in download history, including updates to the same log. Leave the files and history in place while recording.
+
 ## Record a game
 
 1. Open the game in player view at `https://app.roll20.net/editor/`. Click Tablelight in the toolbar. Check the map preview for private overlays.
 2. Leave **Low memory** off for native resolution. Turn it on to fit the tab within 1600 × 1000 pixels and reduce CPU use. Tablelight remembers your choice.
 3. **Reload game first** is on by default to catch initial artwork requests. Turn it off if reloading would interrupt play or reset a custom selection. For optional token tracking, click token centers in the preview after setting the capture size.
-4. Click **Start session** and grant access to a dedicated private folder. Wait for the map to settle and check the saved frame count. Keep both tabs open and the computer awake.
+4. Click **Start session** and, in Chrome, grant access to a dedicated private folder. Wait for the map to settle and check the saved frame count. Keep both tabs open and the computer awake.
 5. Click **End session** and wait for saving to finish before closing either tab. Check the status for gaps.
 
 Use **Start session** for multi-hour games. Browser throttling, layout changes, disk space and sleep can interrupt capture. Token positions are visual estimates.
@@ -52,13 +63,13 @@ Check the linked screenshot before relying on a match. The detector compares sma
 
 ## Develop
 
-The extension runs directly from `extension/`. No dependency installation is needed. With Node.js 24 and Python 3, run the following from the repository root.
+The Chrome extension runs directly from `extension/`. No dependency installation is needed. With Node.js 24 and Python 3, run the following from the repository root.
 
 ```sh
 npm test
 npm run build
 ```
 
-The tests use synthetic data and simulated time. The build writes a ZIP under `dist/` with the manifest at its root. To test the package in Chrome, unzip it and load that folder. In a consenting test game, start a session, pan the map and end the session. Check that the timeline points to readable frames and that the end time is set.
+The tests use synthetic data and simulated time. The build writes separate Chrome and Firefox ZIPs under `dist/` with each manifest at its root. To test in Chrome, unzip the package without the Firefox suffix and load that folder. In a consenting test game, start a session, pan the map and end the session. Check that the timeline points to readable frames and that the end time is set.
 
 Tablelight is an independent project unaffiliated with Roll20. The [GNU GPL version 3 only](LICENSE) covers the extension. Captured artwork belongs to its respective owners.

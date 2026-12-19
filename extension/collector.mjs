@@ -32,12 +32,31 @@ function readArtwork(watch,previousCount) {
 }
 
 const ui = id => document.getElementById(id)
+const collectorApi = globalThis.browser ?? chrome
+const firefox = typeof collectorApi.runtime.getBrowserInfo === 'function'
+const injection = firefox ? {} : {injectImmediately:true}
 const report = message => { ui('assetreport').textContent = message }
+if (firefox) {
+  ui('progress').textContent='Changing low memory resets token selection. Files save in Tablelight inside your browser’s downloads folder. Keep both tabs open and the computer awake.'
+  ui('collect').textContent='Watch and save to downloads'
+  ui('stop').textContent='Stop preview'
+  if (new URLSearchParams(location.search).get('permission')==='denied') {
+    ui('progress').textContent='Firefox requires access to all websites for tab screenshots. Click Tablelight on the Roll20 game tab again and allow access to start capturing.'
+    ui('sessionStart').disabled = ui('collect').disabled = true
+  }
+}
+
+async function chooseFolder(options) {
+  if (!firefox) return window.showDirectoryPicker(options)
+  const {firefoxDirectory} = await import('./firefox-storage.mjs')
+  return firefoxDirectory()
+}
+
 let session
 let queue = Promise.resolve()
 async function scan(current) {
-  const [{result}] = await chrome.scripting.executeScript({
-    target:{tabId:targetTabId}, func:readArtwork, args:[!!current,current?.assetCount ?? null], injectImmediately:true
+  const [{result}] = await collectorApi.scripting.executeScript({
+    target:{tabId:targetTabId}, func:readArtwork, args:[!!current,current?.assetCount ?? null], ...injection
   })
   if (!result || result.unchanged || current !== session) return
   if (current) current.assetCount=result.length
@@ -65,7 +84,7 @@ async function scan(current) {
         const statuses = [...current.results.values()]
         report(statuses.filter(s=>s.startsWith('saved')).length+' saved · '+statuses.filter(s=>s==='queued').length+' pending · '+statuses.filter(s=>s.startsWith('failed')).length+' failed')
         if (current.results.get(key).startsWith('failed')) gap(current,'Could not save '+asset.id)
-      } else if (session === current) report([...current.ids].map(id => id+' '+([...current.results].find(([k])=>k.startsWith(id+'.'))?.[1]||'waiting')).join(' · '))
+      } else if (session === current) report((firefox?'Downloads/'+current.folder.path+' · ':'')+[...current.ids].map(id => id+' '+([...current.results].find(([k])=>k.startsWith(id+'.'))?.[1]||'waiting')).join(' · '))
     })
   }
 }
@@ -82,30 +101,30 @@ ui('discover').onclick = check
 ui('collect').onclick = async () => {
   try {
     const ids = selection(ui('wanted').value)
-    const folder = await window.showDirectoryPicker({mode:'readwrite',startIn:'downloads'})
+    const folder = await chooseFolder({mode:'readwrite',startIn:'downloads'})
     session = {ids,folder,results:new Map(),timer:setInterval(check,2000)}
     ui('compact').disabled = ui('sessionStart').disabled = true
     ui('wanted').disabled = ui('collect').disabled = true
     ui('endwatch').disabled = ui('rescan').disabled = false
-    report('Watching for '+ids.size+' assets. Reload the game if requests have expired.')
-    chrome.tabs.onUpdated.addListener(updated)
+    report('Watching for '+ids.size+' assets.'+(firefox?' Saving to Downloads/'+folder.path+'.':'')+' Reload the game if requests have expired.')
+    collectorApi.tabs.onUpdated.addListener(updated)
     check()
   } catch (error) { report(error.message) }
 }
 ui('rescan').onclick = async () => {
-  if (mode === 'running' || stream) return report('Stop sharing before reloading the game.')
+  if (mode === 'running' || captureReady()) return report(firefox?'Stop the preview before reloading the game.':'Stop sharing before reloading the game.')
   await queue
   if (!session) return
   session.results.clear()
   session.assetCount=null
   report('Waiting for game requests…')
-  try { await chrome.tabs.reload(targetTabId) } catch { report('Unable to reload game.') }
+  try { await collectorApi.tabs.reload(targetTabId) } catch { report('Unable to reload game.') }
 }
 function stopWatching() {
   if (!session || session.auto) return
   ui('compact').disabled = ui('sessionStart').disabled = false
   clearInterval(session.timer)
-  chrome.tabs.onUpdated.removeListener(updated)
+  collectorApi.tabs.onUpdated.removeListener(updated)
   session = undefined
   ui('wanted').disabled = ui('collect').disabled = false
   ui('endwatch').disabled = ui('rescan').disabled = true
@@ -117,7 +136,7 @@ window.addEventListener('pagehide',stopWatching)
 
 function progress(current) {
   const {frames,messages,bytes} = current.auto.counts
-  ui('progress').textContent = [current.auto.folder.name, frames+' frames ('+(bytes/1048576).toFixed(1)+' MiB)', messages+' messages',
+  ui('progress').textContent = [(firefox?'Downloads/'+current.auto.folder.path:current.auto.folder.name), frames+' frames ('+(bytes/1048576).toFixed(1)+' MiB)', messages+' messages',
     current.chatStatus, current.mapStatus, current.error].filter(Boolean).join(' · ')
 }
 function gap(current,reason) {
@@ -127,13 +146,13 @@ function gap(current,reason) {
 }
 async function poll(current,action) {
   try {
-    const [{result}] = await chrome.scripting.executeScript({
-      target:{tabId:targetTabId},func:readChat,args:[action,current.auto.started,current.ack],injectImmediately:true
+    const [{result}] = await collectorApi.scripting.executeScript({
+      target:{tabId:targetTabId},func:readChat,args:[action,current.auto.started,current.ack],...injection
     })
     if (!result) throw Error('Chat inaccessible')
     await current.auto.chat(result.messages)
     current.ack = result.messages.map(m=>m.id)
-    if (action==='stop' && current.ack.length) await chrome.scripting.executeScript({
+    if (action==='stop' && current.ack.length) await collectorApi.scripting.executeScript({
       target:{tabId:targetTabId},func:readChat,args:['stop',current.auto.started,current.ack]
     })
     current.chatStatus = result.ready ? 'Chat connected' : 'Waiting for chat'
@@ -159,17 +178,19 @@ async function prepareGame(current) {
   const observe = (id,change)=>{
     if (id===targetTabId && change.status==='loading') scan(current).catch(()=>{})
   }
-  chrome.tabs.onUpdated.addListener(observe)
+  collectorApi.tabs.onUpdated.addListener(observe)
   try {
-    await chrome.tabs.reload(targetTabId)
-    await chrome.tabs.update(targetTabId,{active:true})
+    await collectorApi.tabs.reload(targetTabId)
+    await collectorApi.tabs.update(targetTabId,{active:true})
     let since, prior
     const deadline = Date.now()+60000
     while (Date.now()<deadline && !current.ending) {
       await new Promise(resolve=>setTimeout(resolve,500))
       try {
-        const tab = await chrome.tabs.get(targetTabId)
+        const tab = await collectorApi.tabs.get(targetTabId)
         if (!/^https:\/\/app\.roll20\.net\/editor(?:[/?#]|$)/.test(tab.url||'')) break
+        if (!await refreshCapture()) { prior=null; continue }
+        if (firefox) syncCaptureSize()
         const next = await readBoard()
         if (!next || tab.status!=='complete' || JSON.stringify(prior)!==JSON.stringify(next)) {
           prior=next
@@ -183,29 +204,31 @@ async function prepareGame(current) {
     }
     throw Error('Game did not finish loading')
   } finally {
-    chrome.tabs.onUpdated.removeListener(observe)
+    collectorApi.tabs.onUpdated.removeListener(observe)
     sessionReload=false
   }
 }
 
 ui('sessionStart').onclick = async () => {
-  if (session || !crop || mode!=='setup' || !stream) {
+  if (session || !crop || mode!=='setup' || !captureReady()) {
     ui('progress').textContent='Wait for the map preview or reopen Tablelight from the game.'
     return
   }
   ui('compact').disabled = ui('sessionStart').disabled = ui('collect').disabled = true
   try {
-    const parent = await window.showDirectoryPicker({id:'tablelight',mode:'readwrite',startIn:'downloads'})
+    const parent = await chooseFolder({id:'tablelight',mode:'readwrite',startIn:'downloads'})
     const auto = await createSession(parent)
     const current = session = {auto,folder:auto.folder,results:new Map(),ack:[],mapStatus:'Map connected'}
     ui('reloadFirst').disabled = true
     current.effects=observeEffects(auto, message=>{ui('effects').textContent=message}, reason=>gap(current,reason))
-    const tab=await chrome.tabs.getCurrent().catch(()=>null)
-    if (tab?.autoDiscardable) {
-      try {
-        await chrome.tabs.update(tab.id,{autoDiscardable:false})
-        current.protectedTab=tab.id
-      } catch { gap(current,'Chrome memory saver protection unavailable') }
+    if (!firefox) {
+      const tab=await collectorApi.tabs.getCurrent().catch(()=>null)
+      if (tab?.autoDiscardable) {
+        try {
+          await collectorApi.tabs.update(tab.id,{autoDiscardable:false})
+          current.protectedTab=tab.id
+        } catch { gap(current,'Chrome memory saver protection unavailable') }
+      }
     }
     ui('manual').open=false
     ui('observe').disabled = true
@@ -220,7 +243,6 @@ ui('sessionStart').onclick = async () => {
       if (current.ending) return
     }
     auto.metadata.cropXYWH = crop
-    ui('help').textContent='Session files save as you play. Keep both tabs open and the computer awake.'
     refresh(current,'start')
     current.timer = setInterval(()=>refresh(current),2000)
     if (!startSessionMap(auto.started,
@@ -266,7 +288,7 @@ async function endSession() {
   await scan(current).catch(()=>gap(current,'Final artwork scan unavailable'))
   await queue
   await current.effects.finish()
-  if (current.protectedTab) await chrome.tabs.update(current.protectedTab,{autoDiscardable:true}).catch(()=>{})
+  if (current.protectedTab) await collectorApi.tabs.update(current.protectedTab,{autoDiscardable:true}).catch(()=>{})
   session = undefined
   check()
   try {
@@ -278,7 +300,7 @@ async function endSession() {
   } catch { ui('progress').textContent='Could not finalize session. Check the saved files.' }
 }
 ui('sessionEnd').onclick = endSession
-chrome.tabs.onRemoved.addListener(id=>{if(id===targetTabId)endSession()})
+collectorApi.tabs.onRemoved.addListener(id=>{if(id===targetTabId)endSession()})
 window.addEventListener('beforeunload',event=>{
   if (session?.auto) {event.preventDefault();event.returnValue=true}
 })

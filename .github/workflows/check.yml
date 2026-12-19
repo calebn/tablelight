@@ -15,4 +15,4 @@ jobs:
       - run: for file in extension/*.js extension/*.mjs; do node --check "$file"; done
       - run: npm test
       - run: npm run build
-      - run: unzip -t dist/*.zip
+      - run: for archive in dist/*.zip; do unzip -t "$archive"; done

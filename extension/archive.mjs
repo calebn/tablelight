@@ -10,6 +10,10 @@ async function digest(bytes) {
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('');
 }
 
+async function fileDigest(file) {
+  return file.sha256 ?? digest(await file.arrayBuffer())
+}
+
 async function write(directory, name, data) {
   const handle = await directory.getFileHandle(name, { create: true });
   const stream = await handle.createWritable();
@@ -41,14 +45,14 @@ export async function saveAsset(directory, asset, register) {
   const existing = manifest.assets.find(a => a.id === asset.id && a.sha256 === sha256);
   if (existing) {
     const file = await read(directory, existing.filename);
-    if (file && await digest(await file.arrayBuffer()) === sha256) {
+    if (file && await fileDigest(file) === sha256) {
       if (animated) register?.(existing,templates);
       return { status: 'duplicate', width, height };
     }
   }
   let filename = `${sha256}.${match[5]}`;
   const file = await read(directory, filename);
-  if (file && await digest(await file.arrayBuffer()) !== sha256) throw new Error('Asset filename already occupied');
+  if (file && await fileDigest(file) !== sha256) throw new Error('Asset filename already occupied');
   if (!file) await write(directory, filename, bytes);
   manifest.assets = manifest.assets.filter(a => !(a.id === asset.id && a.sha256 === sha256));
   const entry = {id:asset.id,sha256,filename,observedVariant:asset.variant,savedVariant,seenAt:asset.seenAt,width,height,animated};

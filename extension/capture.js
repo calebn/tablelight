@@ -1,10 +1,12 @@
 
+const captureApi=globalThis.browser ?? chrome
+const snapshotCapture=typeof captureApi.tabs.captureTab==='function'
 const $=id=>document.getElementById(id), view=$('view'), ctx=view.getContext('2d')
 function canvas(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c}
 const film=canvas(960,540), sample=canvas(480,270)
 const miniature=sample.getContext('2d',{willReadFrequently:false}), video=document.createElement('video')
 video.muted=true
-let source=video, stream, crop, drag, tracks=[], previous, mode='setup',timer, lastCheck, started, previewTimer, sessionFrame, sessionEnd
+let source=video, stream, crop, drag, tracks=[], previous, mode='setup',timer, lastCheck, started, previewTimer, sessionFrame, sessionEnd, gameUrl, snapshotBusy
 const pad=n=>String(n).padStart(2,'0'), clock=ms=>pad(Math.floor(ms/60000))+':'+pad(Math.floor(ms/1000)%60)
 function preview(){
  ctx.drawImage(source,0,0,view.width,view.height)
@@ -15,7 +17,49 @@ function preview(){
  ctx.fillStyle='#ffda8e';ctx.font='bold 18px system-ui';ctx.fillText(t.id,x+crop[0]+t.radius,y+crop[1])}
  $('tokens').textContent=tracks.map(t=>t.id+'  '+(t.position?t.position.join(', ')+' px':'no clear match')).join('\n')
 }
-function release(){previous=null;clearInterval(layoutTimer);clearInterval(previewTimer);stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null}
+function captureReady(){return source===video?!!stream:!!source}
+function captureSize(){return source===video?[video.videoWidth,video.videoHeight]:[source.width,source.height]}
+function syncCaptureSize(){
+ const [width,height]=captureSize()
+ if(width===view.width&&height===view.height)return false
+ view.width=width;view.height=height
+ return true
+}
+async function sameGameTab(){
+ const tab=await captureApi.tabs.get(targetTabId)
+ if(tab.url===gameUrl)return true
+ disconnect('Game tab navigated. Sharing ended.')
+ return false
+}
+async function refreshCapture(){
+ if(!snapshotCapture)return captureReady()
+ if(snapshotBusy||mode==='done')return false
+ snapshotBusy=true
+ let bitmap,image
+ try{
+  if(!await sameGameTab()||mode==='done')return false
+  const data=await captureApi.tabs.captureTab(targetTabId,{format:'png'})
+  if(mode==='done'||!await sameGameTab())return false
+  image=document.createElement('img')
+  image.src=data
+  await image.decode()
+  const scale=compact.checked?Math.min(1,1600/image.naturalWidth,1000/image.naturalHeight):1
+  if(scale<1){
+   bitmap=canvas(Math.max(1,Math.floor(image.naturalWidth*scale)),Math.max(1,Math.floor(image.naturalHeight*scale)))
+   bitmap.getContext('2d').drawImage(image,0,0,bitmap.width,bitmap.height)
+  }else bitmap=await createImageBitmap(image)
+  if(mode==='done')return false
+  source.close?.()
+  source=bitmap
+  bitmap=null
+  return true
+ }finally{
+  bitmap?.close?.()
+  if(image)image.removeAttribute('src')
+  snapshotBusy=false
+ }
+}
+function release(){previous=null;clearInterval(layoutTimer);clearInterval(previewTimer);stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;source.close?.();source=video}
 const targetTabId = Number(location.hash.slice(1))
 const compact=$('compact')
 compact.checked=globalThis.localStorage?.getItem('captureSizeV2')==='compact'
@@ -38,8 +82,8 @@ function disconnect(message){
 let longMap
 let board,checking=false,layoutTimer,sessionReload=false
 async function readBoard(){
- const [frame]=await chrome.scripting.executeScript({target:{tabId:targetTabId},func:measureBoard})
- return videoBounds(frame.result,view.width,view.height)
+ const [frame]=await captureApi.scripting.executeScript({target:{tabId:targetTabId},func:measureBoard,args:snapshotCapture?[gameUrl]:[]})
+ return videoBounds(frame.result,view.width,view.height,!snapshotCapture)
 }
 function useBoard(){
  crop=board
@@ -52,54 +96,66 @@ function showBounds(){
  $('state').textContent=crop?(crop===board?'Whole canvas':'Custom area')+' · '+crop[2]+' × '+crop[3]+' at '+crop[0]+', '+crop[1]:'Preview only'
 }
 async function checkLayout(){
- if(checking||mode==='done'||sessionReload||sessionFrame)return
+ if(checking||mode==='done'||sessionReload||sessionFrame||(snapshotCapture&&document.hidden))return
  checking=true
  try{
+  if(snapshotCapture&&!await refreshCapture())return
+  if(mode==='done'||sessionFrame||sessionReload)return
+  const resized=snapshotCapture&&syncCaptureSize()
   const next=await readBoard()
   if(mode==='done'||sessionFrame||sessionReload)return
-  if(JSON.stringify(next)!==JSON.stringify(board)){
+  if(resized||JSON.stringify(next)!==JSON.stringify(board)){
    if(mode==='running')return finish('Roll20 layout changed. Capture stopped.')
    board=next
    useBoard()
   }
+  if(snapshotCapture)preview()
  }catch{disconnect('Unable to check the game layout. Reopen Tablelight from Roll20.')}
  finally{checking=false}
 }
 async function connect(){
  if(!targetTabId)return disconnect('Click Tablelight on a Roll20 game tab to capture its map.')
- chrome.tabs.onUpdated.addListener((id,change)=>{
-  if(sessionReload||id!==targetTabId||!(change.status==='loading'||change.url))return
+ const tab=await captureApi.tabs.get(targetTabId)
+ if(!/^https:\/\/app\.roll20\.net\/editor(?:[/?#]|$)/.test(tab.url||''))return disconnect('Open Tablelight from the Roll20 editor.')
+ gameUrl=tab.url
+ captureApi.tabs.onUpdated.addListener((id,change)=>{
+  if(id!==targetTabId||!(change.status==='loading'||change.url))return
+  if(snapshotCapture&&change.url&&change.url!==gameUrl)return disconnect('Game tab navigated. Sharing ended.')
+  if(sessionReload)return
   if(longMap && !change.url){pauseMap('Game reloading');return}
   if(longMap && change.url && /^https:\/\/app\.roll20\.net\/editor(?:[/?#]|$)/.test(change.url)){pauseMap('Game reloading');return}
+  if(snapshotCapture&&!change.url)return
   disconnect('Game tab navigated. Sharing ended.')
  })
- chrome.tabs.onRemoved.addListener(id=>{if(id===targetTabId)disconnect('Game tab closed.')})
- const tab=await chrome.tabs.get(targetTabId)
- if(!/^https:\/\/app\.roll20\.net\/editor(?:[/?#]|$)/.test(tab.url||''))return disconnect('Open Tablelight from the Roll20 editor.')
- const limits=compact.checked ? {maxWidth:1600,maxHeight:1000,maxFrameRate:5} : {maxFrameRate:8}
- const streamId=await chrome.tabCapture.getMediaStreamId({targetTabId})
- const incoming=await navigator.mediaDevices.getUserMedia({
-  audio:false,video:{mandatory:{chromeMediaSource:'tab',chromeMediaSourceId:streamId,...limits}}
- })
- if(mode==='done'){incoming.getTracks().forEach(t=>t.stop());return}
- stream=incoming
- stream.getVideoTracks()[0].onended=()=>disconnect('Tab sharing ended.')
- video.srcObject=stream
- await video.play()
- if(mode==='done')return
- view.width=video.videoWidth
- view.height=video.videoHeight
+ captureApi.tabs.onRemoved.addListener(id=>{if(id===targetTabId)disconnect('Game tab closed.')})
+ if(snapshotCapture){
+  if(!await refreshCapture())return
+  syncCaptureSize()
+ }else{
+  const limits=compact.checked ? {maxWidth:1600,maxHeight:1000,maxFrameRate:5} : {maxFrameRate:8}
+  const streamId=await captureApi.tabCapture.getMediaStreamId({targetTabId})
+  const incoming=await navigator.mediaDevices.getUserMedia({
+   audio:false,video:{mandatory:{chromeMediaSource:'tab',chromeMediaSourceId:streamId,...limits}}
+  })
+  if(mode==='done'){incoming.getTracks().forEach(t=>t.stop());return}
+  stream=incoming
+  stream.getVideoTracks()[0].onended=()=>disconnect('Tab sharing ended.')
+  video.srcObject=stream
+  await video.play()
+  if(mode==='done')return
+  syncCaptureSize()
+ }
  board=await readBoard()
  if(mode==='done')return
  useBoard()
  compact.disabled=false
  layoutTimer=setInterval(checkLayout,500)
  preview()
- previewTimer=setInterval(()=>{if(!document.hidden)preview()},250)
+ if(!snapshotCapture)previewTimer=setInterval(()=>{if(!document.hidden)preview()},250)
 }
 const point=e=>{const b=view.getBoundingClientRect();return [Math.max(0,Math.min(view.width,Math.round((e.clientX-b.left)*view.width/b.width))),Math.max(0,Math.min(view.height,Math.round((e.clientY-b.top)*view.height/b.height)))]}
 let origin
-view.onpointerdown=e=>{if(mode!=='setup'||!stream)return;origin=point(e);view.setPointerCapture(e.pointerId)}
+view.onpointerdown=e=>{if(mode!=='setup'||!captureReady())return;origin=point(e);view.setPointerCapture(e.pointerId)}
 view.onpointermove=e=>{if(!origin)return;const [x,y]=point(e),[a,b]=origin;drag=[Math.min(a,x),Math.min(b,y),Math.abs(x-a),Math.abs(y-b)];preview()}
 view.onpointercancel=()=>{origin=drag=null}
 view.onpointerup=e=>{
@@ -205,9 +261,8 @@ async function sampleMap(){
  if(!state||state.busy)return
  state.busy=true
  try{
-  if(!video.videoWidth||video.readyState<2)return pauseMap('Waiting for game video')
-  if(video.videoWidth!==view.width||video.videoHeight!==view.height){
-   view.width=video.videoWidth;view.height=video.videoHeight
+  if(!snapshotCapture&&(!video.videoWidth||video.readyState<2))return pauseMap('Waiting for game video')
+  if(!snapshotCapture&&syncCaptureSize()){
    pauseMap('Tab resized')
   }
   const now=Date.now()
@@ -216,6 +271,10 @@ async function sampleMap(){
   state.last=now
   const next=await readBoard()
   if(state!==longMap)return
+  if(snapshotCapture){
+   if(!await refreshCapture()||state!==longMap)return
+   if(syncCaptureSize())return pauseMap('Tab resized')
+  }
   if(!next&&(state.whole||board))return pauseMap('Canvas unavailable')
   const key=JSON.stringify([view.width,view.height,...(next||[])])
   if(key!==state.layout&&!state.paused)pauseMap('Layout changed')
@@ -237,7 +296,7 @@ async function sampleMap(){
    film.getContext('2d').drawImage(source,...crop,0,0,film.width,film.height)
    const after=await readBoard()
    if(state!==longMap||state.paused)return
-   if((!after&&state.whole)||key!==JSON.stringify([video.videoWidth,video.videoHeight,...(after||[])]))return pauseMap('Layout changed')
+   if((!after&&state.whole)||key!==JSON.stringify([...captureSize(),...(after||[])]))return pauseMap('Layout changed')
    save()
    state.observe?.(pixels,sample.width,sample.height,crop,lastCheck)
   }
@@ -246,8 +305,8 @@ async function sampleMap(){
  finally{state.busy=false}
 }
 function startSessionMap(sessionStarted,onFrame,onEnd,onStatus,observe){
- if(!crop||mode!=='setup'||!stream)return false
- if(video.videoWidth!==view.width||video.videoHeight!==view.height){disconnect('Tab resized. Reopen Tablelight to select a new crop.');return false}
+ if(!crop||mode!=='setup'||!captureReady())return false
+ if(captureSize()[0]!==view.width||captureSize()[1]!==view.height){disconnect('Tab resized. Reopen Tablelight to select a new crop.');return false}
  const timestamp=Date.parse(sessionStarted)
  if(!Number.isFinite(timestamp))return false
  sizeSessionFrames()
@@ -257,13 +316,14 @@ function startSessionMap(sessionStarted,onFrame,onEnd,onStatus,observe){
  clearInterval(layoutTimer)
  for(const id of ['reset','clear','size','compact'])$(id).disabled=true
  $('state').textContent='Capturing';$('stop').disabled=false
- sampleMap();timer=setInterval(sampleMap,200)
+ sampleMap();timer=setInterval(sampleMap,snapshotCapture?1000:200)
  return true
 }
 $('stop').onclick=()=>disconnect('Sharing stopped.')
 connect().catch(error=>disconnect(error.message))
 
-function inspectLibrary(){
+function inspectLibrary(expectedUrl){
+ if(location.origin!=='https://app.roll20.net'||!/^\/editor(\/|$)/.test(location.pathname)||expectedUrl&&location.href!==expectedUrl)return 'Reopen Tablelight from the Roll20 editor.'
  const visible=el=>{
   const b=el.getBoundingClientRect()
   if(!b.width||!b.height||b.right<=0||b.bottom<=0||b.left>=innerWidth||b.top>=innerHeight)return false
@@ -314,9 +374,9 @@ function inspectLibrary(){
 $('inspect').onclick=async()=>{
  const out=$('report')
  try{
-  const tab=await chrome.tabs.get(targetTabId)
+  const tab=await captureApi.tabs.get(targetTabId)
   if(!/^https:\/\/app\.roll20\.net\/editor(?:[/?#]|$)/.test(tab.url||''))throw Error()
-  const [frame]=await chrome.scripting.executeScript({target:{tabId:targetTabId},func:inspectLibrary})
+  const [frame]=await captureApi.scripting.executeScript({target:{tabId:targetTabId},func:inspectLibrary,args:snapshotCapture?[gameUrl]:[]})
   out.textContent=frame.result
  }catch{out.textContent='Reopen Tablelight from the Roll20 editor.'}
 }

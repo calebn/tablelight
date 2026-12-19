@@ -78,13 +78,15 @@ function mapRequests(previous,observe){
   since?'Since last check: '+count(r=>r.recent)+' new candidates, '+count(r=>r.recent&&(r.coords||r.tile))+' tile-like.':''
  ].join(' ')}
 }
+const requestsApi = globalThis.browser ?? chrome
+const requestInjection = requestsApi.runtime.getBrowserInfo ? {} : {injectImmediately:true}
 let lastScan=0
 document.getElementById('mapcheck').onclick=async()=>{
  const output=document.getElementById('mapreport')
  try{
-  const tab=await chrome.tabs.get(targetTabId)
+  const tab=await requestsApi.tabs.get(targetTabId)
   if(!/^https:\/\/app\.roll20\.net\/editor(?:[/?#]|$)/.test(tab.url||''))throw Error()
-  const [{result}]=await chrome.scripting.executeScript({target:{tabId:targetTabId},func:mapRequests,args:[lastScan]})
+  const [{result}]=await requestsApi.scripting.executeScript({target:{tabId:targetTabId},func:mapRequests,args:[lastScan]})
   lastScan={now:result.now,origin:result.origin}
   output.textContent=result.summary
  }catch{output.textContent='Unable to check requests. Reopen Tablelight from Roll20.'}
@@ -92,17 +94,17 @@ document.getElementById('mapcheck').onclick=async()=>{
 
 document.getElementById('observe').onclick=async()=>{
  const output=document.getElementById('mapreport')
- const tab=await chrome.tabs.get(targetTabId)
+ const tab=await requestsApi.tabs.get(targetTabId)
  if(!/^https:\/\/app\.roll20\.net\/editor(?:[/?#]|$)/.test(tab.url||''))return
  const listen=async(id,change)=>{
   if(id!==targetTabId||change.status!=='loading')return
-  chrome.tabs.onUpdated.removeListener(listen)
+  requestsApi.tabs.onUpdated.removeListener(listen)
   try{
-   await chrome.scripting.executeScript({target:{tabId:id},func:mapRequests,args:[null,true],injectImmediately:true})
+   await requestsApi.scripting.executeScript({target:{tabId:id},func:mapRequests,args:[null,true],...requestInjection})
    output.textContent='Reload started. Check map requests after the board appears.'
   }catch{output.textContent='Could not start load observer.'}
  }
- chrome.tabs.onUpdated.addListener(listen)
- setTimeout(()=>chrome.tabs.onUpdated.removeListener(listen),15000)
- await chrome.tabs.reload(targetTabId)
+ requestsApi.tabs.onUpdated.addListener(listen)
+ setTimeout(()=>requestsApi.tabs.onUpdated.removeListener(listen),15000)
+ await requestsApi.tabs.reload(targetTabId)
 }
